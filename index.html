@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Follow the Money | Moeda e crédito</title>
+  <meta name="description" content="Estatísticas monetárias e de crédito do Banco Central: todas as contas, com código, transformações e fórmulas.">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <script>
+    (function () {
+      var t = "dark";
+      try { var s = localStorage.getItem("ftm_moeda_tema"); if (s === "light" || s === "dark") t = s; } catch (e) {}
+      document.documentElement.setAttribute("data-theme", t);
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css?v=1">
+</head>
+<body>
+  <header class="topo">
+    <div class="topo-barra">
+      <span class="logo" id="logo" aria-label="Follow the Money"></span>
+      <h1>Moeda e crédito</h1>
+      <nav class="abas" role="tablist">
+        <button type="button" role="tab" id="aba-grafico" aria-controls="grafico">Gráfico <span id="n-series"></span></button>
+        <button type="button" role="tab" id="aba-tabelas" aria-controls="tabelas">Tabelas</button>
+      </nav>
+      <button type="button" class="icon-btn" id="tema" aria-label="Alternar tema claro e escuro" title="Tema">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="grafico" class="painel" role="tabpanel" aria-labelledby="aba-grafico" hidden>
+    <aside class="busca cartao">
+      <input type="search" id="q" placeholder="Nome ou código" aria-label="Buscar conta" autocomplete="off">
+      <div class="filtros">
+        <select id="f-tabela" aria-label="Tabela"></select>
+        <select id="f-medida" aria-label="Medida"></select>
+      </div>
+      <p class="conta" id="achados"></p>
+      <ul id="lista" class="lista"></ul>
+    </aside>
+    <section class="centro">
+      <div class="cartao quadro">
+        <div class="barra">
+          <select id="prontos" aria-label="Gráficos prontos"></select>
+          <div class="seg" id="periodos" role="group" aria-label="Período"></div>
+          <span class="datas"><input type="month" id="de" aria-label="De"><span>a</span><input type="month" id="ate" aria-label="Até"></span>
+        </div>
+        <div class="barra">
+          <label>Frequência <select id="freq"><option value="12">Mensal</option><option value="4">Trimestral</option><option value="1">Anual</option></select></label>
+          <label id="l-agrega">Agregação <select id="agrega"><option value="auto">Padrão da conta</option><option value="fim">Fim do período</option><option value="media">Média</option><option value="soma">Soma</option></select></label>
+          <label id="l-base">Base 100 <input type="month" id="base"></label>
+          <label class="marca"><input type="checkbox" id="real"> Descontar a inflação (IPCA)</label>
+          <label class="marca"><input type="checkbox" id="empilha"> Empilhar</label>
+          <label class="marca"><input type="checkbox" id="log"> Escala log</label>
+        </div>
+        <div class="figura" id="figura">
+          <input type="text" id="titulo" aria-label="Título do gráfico" spellcheck="false">
+          <p id="subtitulo"></p>
+          <div id="legenda" class="legenda"></div>
+          <div id="tela" class="tela"></div>
+          <p id="fonte" class="fonte"></p>
+          <div id="dica" class="dica" hidden></div>
+        </div>
+        <div class="barra acoes">
+          <button type="button" id="b-link">Copiar link</button>
+          <button type="button" id="b-png">PNG</button>
+          <button type="button" id="b-svg">SVG</button>
+          <button type="button" id="b-csv">CSV</button>
+          <span id="aviso" role="status"></span>
+        </div>
+      </div>
+      <div class="cartao">
+        <div class="barra cab-series">
+          <h2>Séries</h2>
+          <label>Todas em <select id="todas"></select></label>
+          <button type="button" id="b-formula">+ Fórmula</button>
+          <button type="button" id="b-limpa">Limpar</button>
+        </div>
+        <div id="series"></div>
+        <details class="ajuda" id="funcoes"><summary>Funções das fórmulas</summary><div id="lista-funcoes"></div></details>
+      </div>
+      <details class="cartao" id="dados"><summary>Dados</summary><div id="tabela-dados" class="rolagem"></div></details>
+    </section>
+  </main>
+
+  <main id="tabelas" class="painel" role="tabpanel" aria-labelledby="aba-tabelas" hidden>
+    <aside class="busca cartao"><ul id="lista-tabelas" class="lista"></ul></aside>
+    <section class="centro">
+      <div class="cartao">
+        <h2 id="t-titulo"></h2>
+        <div class="barra">
+          <label>Mês <input type="month" id="t-mes"></label>
+          <button type="button" id="t-csv">CSV da tabela</button>
+        </div>
+        <div class="rolagem" id="t-corpo"></div>
+        <p class="fonte" id="t-fonte"></p>
+        <ol class="notas" id="t-notas"></ol>
+      </div>
+    </section>
+  </main>
+
+  <script src="calc.js?v=1"></script>
+  <script src="app.js?v=1"></script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+name: Atualizar dados
+on:
+  schedule:
+    - cron: "30 12 * * *"
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: atualizar
+  cancel-in-progress: false
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install openpyxl==3.1.5
+      - run: python scripts/atualizar.py
+      - run: node testes/testa.js
+      - name: Publicar se mudou
+        run: |
+          if [ -z "$(git status --porcelain dados testes/planilha.json)" ]; then echo "Sem dado novo"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dados testes/planilha.json
+          git commit -m "Dados de $(TZ=America/Sao_Paulo date +%d/%m/%Y)"
+          git pull --rebase
+          git push
