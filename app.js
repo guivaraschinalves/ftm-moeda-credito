@@ -17,6 +17,7 @@ const sem = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCas
 const MESES = "jan fev mar abr mai jun jul ago set out nov dez".split(" ");
 const IPCA = "433", PIB = "4382";
 const MAX = 20;
+const EMC = "Estatísticas Monetárias e de Crédito";
 
 /* Paleta da casa. A ordem muda com o tema: os tons escuros somem no fundo preto e o amarelo, no branco. */
 const CORES = {
@@ -29,9 +30,11 @@ const tema = () => document.documentElement.getAttribute("data-theme");
 let cat, brutas, ctxIpca, ctxPib, LOGO = "";
 const guarda = {};
 const contaDe = (c) => cat.contas[c];
+const pDe = (c) => contaDe(c).p || 12;        // períodos por ano da conta
 function serieDe(c) {
   if (!brutas[c]) return null;
-  return guarda[c] ||= { i: Calc.idx(brutas[c].i), p: 12, v: brutas[c].v, tipo: contaDe(c).tipo, unid: contaDe(c).unid };
+  const p = pDe(c);
+  return guarda[c] ||= { i: Math.floor(Calc.idx(brutas[c].i) / (12 / p)), p, v: brutas[c].v, tipo: contaDe(c).tipo, unid: contaDe(c).unid };
 }
 
 // ---------- rótulos ----------
@@ -59,6 +62,7 @@ const casas = (m) => (m >= 1000 ? 0 : m >= 100 ? 1 : m >= 10 ? 1 : m >= 1 ? 2 : 
 const fmt = (x, c) => x === null || x === undefined ? "" : (Object.is(+x.toFixed(c), -0) ? 0 : x).toLocaleString("pt-BR", { minimumFractionDigits: c, maximumFractionDigits: c });
 const PCT = ["%", "% a.a.", "p.p.", "% do PIB"];
 const familia = (u) => (PCT.includes(u) ? "pct" : u);
+const vaiDe = (i, m) => nomePer(Math.floor(Calc.idx(i[m]) / (12 / (i.p || 12))), i.p || 12);   // "ini" ou "fim" da conta
 const lerMes = (s) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(s || "") ? Calc.idx(s) : null);
 
 // ---------- estado ----------
@@ -88,6 +92,8 @@ const PRONTOS = [
   ["Endividamento e comprometimento de renda das famílias", { s: [["29037", "nivel"], ["29034", "nivel"]], per: "max" }],
   ["Agregados monetários", { s: [["27791", "v12"], ["27810", "v12"], ["27813", "v12"], ["27815", "v12"]], titulo: "Agregados monetários" }],
   ["Base monetária descontada a inflação", { s: [["1788", "nivel"]], real: true, per: "max", de: "1995-01" }],
+  ["Dinheiro em circulação por cédula e moeda", { s: [...["CED200", "CED100", "CED50", "CED20", "CED10"].map((c) => [c, "nivel", { marca: "area" }]), ["=CED5+CED2+CED1", "nivel", { marca: "area", nome: "Cédulas de R$ 5, R$ 2 e R$ 1" }], ["MOE", "nivel", { marca: "area" }]], empilha: true, de: "2002-01", titulo: "Dinheiro em circulação por cédula e moeda" }],
+  ["Saques em dinheiro, valor e quantidade", { s: [["SAQ", "s12"], ["SAQQ", "s12"]], per: "max", titulo: "Saques em dinheiro, valor e quantidade" }],
   ["Fatores condicionantes da base monetária", { s: [["1810", "s12", { marca: "barra" }], ["1809", "s12", { marca: "barra" }], ["1811", "s12", { marca: "barra" }], ["1815", "s12", { marca: "barra" }], ["T29G", "s12", { marca: "barra" }], ["12487", "s12", { marca: "barra" }], ["1818", "s12", { marca: "barra" }], ["T29K", "s12", { cor: "tinta" }]], empilha: true }],
 ];
 function abrePronto(j) {
@@ -135,24 +141,36 @@ function doLink() {
 }
 
 // ---------- cálculo das linhas do gráfico ----------
-function nivelDe(l, pilha = []) {
-  if (l.f === null) { const s = serieDe(l.cod); return est.real ? Calc.real(s, ctxIpca) : s; }
+/* contas que entram na linha, também por dentro das fórmulas */
+function contasDe(l, vistas = []) {
+  if (l.f === null) return [l.cod];
+  if (vistas.includes(l.letra)) return [];
+  return (l.f.toUpperCase().match(/[A-Z][A-Z0-9]*/g) || []).flatMap((x) => {
+    const o = /^[A-Z]$/.test(x) && est.linhas.find((y) => y.letra === x), c = /^S\d+$/.test(x) ? x.slice(1) : x;
+    return o ? contasDe(o, [...vistas, l.letra]) : cat.contas[c] ? [c] : [];
+  });
+}
+const pLinha = (l) => Math.min(12, ...contasDe(l).map(pDe));
+let freq = 12;       // a escolhida ou, se houver conta trimestral no gráfico, a dela
+function nivelDe(l, pilha = [], p = pLinha(l)) {
+  const pronta = (s) => s && Calc.agrega(est.real ? Calc.real(s, ctxIpca) : s, p);
+  if (l.f === null) return pronta(serieDe(l.cod));
   if (pilha.includes(l.letra)) throw new Calc.ErroFormula(`${l.letra} depende dela mesma`);
-  const ctx = { pib: est.real ? Calc.real(ctxPib, ctxIpca) : ctxPib };
+  const ctx = { pib: Calc.agrega(est.real ? Calc.real(ctxPib, ctxIpca) : ctxPib, p, "fim") };
   return Calc.formula(l.f, (nome) => {
-    if (/^[A-Z]$/.test(nome)) { const o = est.linhas.find((x) => x.letra === nome); return o ? nivelDe(o, [...pilha, l.letra]) : null; }
+    if (/^[A-Z]$/.test(nome)) { const o = est.linhas.find((x) => x.letra === nome); return o ? nivelDe(o, [...pilha, l.letra], p) : null; }
     const c = /^S\d+$/.test(nome) ? nome.slice(1) : nome;
-    const s = serieDe(c);
-    return s && (est.real ? Calc.real(s, ctxIpca) : s);
+    return pronta(serieDe(c));
   }, ctx);
 }
 const ultimo = (s) => { let j = s.v.length - 1; while (j > 0 && s.v[j] === null) j--; return s.i + j; };
 let calc = [];       // [{l, s, erro, t, base}]
 let janela = [0, 0];
 function calcula() {
+  freq = Math.min(est.freq, ...est.linhas.map(pLinha));
   calc = est.linhas.map((l) => {
     try {
-      const b = nivelDe(l), a = Calc.agrega(b, est.freq, est.agrega);
+      const b = nivelDe(l), a = Calc.agrega(b, freq, est.agrega);
       return { l, a, t: Calc.ajusta(l.t, a.tipo, a.p, a.unid) };
     } catch (e) {
       if (!(e instanceof Calc.ErroFormula) && !(e instanceof RangeError)) throw e;
@@ -160,7 +178,7 @@ function calcula() {
     }
   });
   const boas = calc.filter((c) => c.a), vis = boas.filter((c) => !c.l.oculta);
-  const p = est.freq, n = 12 / p;
+  const p = freq, n = 12 / p;
   const ref = vis.length ? vis : boas;
   const fim = ref.length ? Math.max(...ref.map((c) => ultimo(c.a))) : 0, ini = ref.length ? Math.min(...ref.map((c) => c.a.i)) : 0;
   const ctx = { pib: Calc.agrega(est.real ? Calc.real(ctxPib, ctxIpca) : ctxPib, p, "fim") };
@@ -219,12 +237,14 @@ function textos() {
     const u = [...us][0], uni = u === "R$" ? escalaDe("E")[1] : u;
     if (!(sub.length && (u === "%" || u === "índice" || u === "% do PIB"))) sub.push(uni === "razão" ? "Razão" : uni);
   }
-  if (v.some((c) => c.t === "idx")) sub.push(`base: ${nomePer(baseIdx, est.freq)} = 100`);
+  if (v.some((c) => c.t === "idx")) sub.push(`base: ${nomePer(baseIdx, freq)} = 100`);
   if (est.real) sub.push(`a preços de ${nomePer(Calc.fimDe(ctxIpca), 12)}`);
-  if (est.freq !== 12) sub.push(PER[est.freq][1]);
-  const mexeu = est.real || est.freq !== 12 || v.some((c) => c.t !== "nivel" || c.l.f !== null);
+  if (freq !== 12) sub.push(PER[freq][1]);
+  const usadas = v.flatMap((c) => contasDe(c.l)), doPib = v.some((c) => c.t === "pib" || /pib\(/i.test(c.l.f || ""));
+  const pesq = [...new Set([...usadas.filter((c) => c !== IPCA).map((c) => contaDe(c).pesq || EMC), ...(doPib ? [EMC] : [])])];
+  const mexeu = est.real || v.some((c) => c.t !== "nivel" || c.l.f !== null || freq !== pLinha(c.l)) || usadas.some((c) => contaDe(c).calc);
   const ibge = est.real || v.some((c) => c.l.cod === IPCA || /S433\b/i.test(c.l.f || ""));
-  const f = ["BCB (Estatísticas Monetárias e de Crédito)", ...(ibge ? ["IBGE (IPCA)"] : [])];
+  const f = [`BCB (${(pesq.length ? pesq : [EMC]).join(", ")})`, ...(ibge ? ["IBGE (IPCA)"] : [])];
   return { v, curto, auto, titulo: est.titulo || auto, sub: sub.join(", ").replace(/^./, (x) => x.toUpperCase()), fonte: "Fonte: " + (mexeu ? f.join(", ") + " e FtM" : f.join(" e ")) };
 }
 const minus = (s) => s[0].toLowerCase() + s.slice(1);
@@ -330,7 +350,7 @@ function desenha(W, H, o = {}) {
       for (const v of eixos[e].tv) s.push(txt(xt, eixos[e].f(v) + fs * .33, eixos[e].fmt(v), `text-anchor="${an}" fill="${tin2}"`));
       s.push(txt(e === "E" ? 2 : W - 2, topo + fs * .95, eixos[e].un + (temE && temD ? (e === "E" ? " (esq.)" : " (dir.)") : ""), `text-anchor="${e === "E" ? "start" : "end"}" fill="${tin2}"`));
     }
-    for (const [k, r] of ticksX(a, b, est.freq, xf - x0)) {
+    for (const [k, r] of ticksX(a, b, freq, xf - x0)) {
       s.push(`<line x1="${X(k).toFixed(1)}" x2="${X(k).toFixed(1)}" y1="${y1}" y2="${y1 + 5}" stroke="${tin2}"/>`, txt(X(k), y1 + fs * 1.5, r, `text-anchor="middle" fill="${tin2}"`));
     }
   }
@@ -400,7 +420,7 @@ function mira(ev) {
   m.innerHTML = `<line x1="${X(k)}" x2="${X(k)}" y1="${y0}" y2="${y1}" stroke="#8a8a86" stroke-dasharray="3 3"/>` +
     itens.filter((i) => i.py !== null && i.c.l.marca === "linha").map((i) => `<circle cx="${X(k)}" cy="${i.py}" r="${i === perto ? 5.5 : 3.5}" fill="${corDe(i.c.l)}" stroke="#000" stroke-width="1"/>`).join("");
   const T = textos(), d = $("dica");
-  d.innerHTML = `<b>${nomePer(k, est.freq)}</b>` + itens.map((i) => `<div class="${i === perto ? "perto" : ""}"><i style="background:${corDe(i.c.l)}"></i><span>${esc(T.curto(i.c))}</span><span>${i.y === null ? "sem dado" : fmt(i.y, Math.min(2, casas(Math.abs(i.y)))) + (PCT.includes(unidade(i.c)) ? (unidade(i.c) === "p.p." ? " p.p." : "%") : "")}</span></div>`).join("");
+  d.innerHTML = `<b>${nomePer(k, freq)}</b>` + itens.map((i) => `<div class="${i === perto ? "perto" : ""}"><i style="background:${corDe(i.c.l)}"></i><span>${esc(T.curto(i.c))}</span><span>${i.y === null ? "sem dado" : fmt(i.y, Math.min(2, casas(Math.abs(i.y)))) + (PCT.includes(unidade(i.c)) ? (unidade(i.c) === "p.p." ? " p.p." : "%") : "")}</span></div>`).join("");
   d.hidden = false;
   const f = $("figura").getBoundingClientRect(), x = ev.clientX - f.left, y = ev.clientY - f.top;
   d.style.left = Math.max(4, x + 18 + d.offsetWidth > f.width - 4 ? x - 18 - d.offsetWidth : x + 18) + "px";
@@ -468,10 +488,12 @@ function avisa(t) { $("aviso").textContent = t; clearTimeout(tempo); tempo = set
 
 // ---------- painéis ----------
 let indice;
+const rotTabela = (t) => `${t.n}. ${t.titulo.replace(/^Crédito do sistema financeiro - /, "")}`;
+const grupos = () => { const g = {}; for (const t of cat.tabelas) (g[t.grupo || "Estatísticas monetárias e de crédito"] ||= []).push(t); return Object.entries(g); };
 function montaBusca() {
   const ordem = [...new Set([...cat.tabelas.flatMap((t) => t.colunas.map((c) => c.c)), ...Object.keys(cat.contas)])];
   indice = ordem.map((c) => ({ c, i: contaDe(c), q: sem(`${c} S${c} ${contaDe(c).nome} ${contaDe(c).medida}`) }));
-  $("f-tabela").replaceChildren(el("option", { value: "" }, "Todas as tabelas"), ...cat.tabelas.map((t) => el("option", { value: t.n }, `${t.n}. ${t.titulo.replace(/^Crédito do sistema financeiro - /, "")}`)));
+  $("f-tabela").replaceChildren(el("option", { value: "" }, "Todas as tabelas"), ...grupos().map(([g, ts]) => el("optgroup", { label: g }, ...ts.map((t) => el("option", { value: t.n }, rotTabela(t))))));
   const med = [...new Set(indice.map((x) => x.i.medida))];
   $("f-medida").replaceChildren(el("option", { value: "" }, "Todas as medidas"), ...med.map((m) => el("option", { value: m }, m)));
 }
@@ -479,11 +501,11 @@ function pintaBusca() {
   const p = sem($("q").value).split(/\s+/).filter(Boolean), t = $("f-tabela").value, m = $("f-medida").value;
   let r = indice.filter((x) => p.every((w) => x.q.includes(w)) && (!m || x.i.medida === m) && (!t || x.i.tabs.includes(t)));
   if (t) { const o = cat.tabelas.find((x) => String(x.n) === t).colunas.map((c) => c.c); r.sort((a, b) => o.indexOf(a.c) - o.indexOf(b.c)); }
-  else if (p.length) r.sort((a, b) => (b.c === p[0]) - (a.c === p[0]) || a.i.nome.length - b.i.nome.length);
+  else if (p.length) r.sort((a, b) => (sem(b.c) === p[0]) - (sem(a.c) === p[0]) || a.i.nome.length - b.i.nome.length);
   $("achados").textContent = `${r.length} ${r.length === 1 ? "conta" : "contas"}`;
   const no = new Set(est.linhas.map((l) => l.cod));
   $("lista").replaceChildren(...r.map(({ c, i }) => el("li", {}, el("button", { type: "button", "aria-pressed": no.has(c) ? "true" : "false", "data-c": c }, i.nome,
-    el("small", {}, `${i.fonte === "SGS" ? "SGS " : ""}${c} · ${i.unid} · ${nomePer(Calc.idx(i.ini), 12)} a ${nomePer(Calc.idx(i.fim), 12)}`)))));
+    el("small", {}, `${i.fonte === "SGS" ? "SGS " : ""}${c} · ${i.unid} · ${vaiDe(i, "ini")} a ${vaiDe(i, "fim")}`)))));
 }
 function liga(c) {
   const j = est.linhas.findIndex((l) => l.cod === c);
@@ -500,7 +522,7 @@ function pintaSeries() {
   $("series").replaceChildren(...calc.map((c) => {
     const l = c.l, i = l.f === null ? contaDe(l.cod) : null;
     const nome = el("div", { class: "nome" });
-    if (i) nome.append(i.nome, el("small", {}, `${i.fonte === "SGS" ? "SGS " : ""}${l.cod}${i.tabs.length ? ` · ${i.tabs.length > 1 ? "Tabelas" : "Tabela"} ${i.tabs.join(", ")}` : ""} · desde ${nomePer(Calc.idx(i.ini), 12)}`));
+    if (i) nome.append(i.nome, el("small", {}, `${i.fonte === "SGS" ? "SGS " : ""}${l.cod}${i.tabs.length ? ` · ${i.tabs.length > 1 ? "Tabelas" : "Tabela"} ${i.tabs.join(", ")}` : ""} · desde ${vaiDe(i, "ini")}`));
     else {
       nome.append(
         el("input", { type: "text", class: "mono", value: l.f, "aria-label": `Fórmula ${l.letra}`, spellcheck: "false", "data-foco": "f" + l.letra, oninput: (e) => { l.f = e.target.value; atualiza(); } }),
@@ -526,50 +548,53 @@ function pintaDados() {
   if (!$("dados").open) return;
   const { v, r } = linhasDados(), T = textos();
   const cab = `<tr><th class="esq">Período</th>${v.map((c) => `<th>${esc(T.curto(c))}<br>${esc(unidade(c))}</th>`).join("")}</tr>`;
-  $("tabela-dados").innerHTML = `<table><thead>${cab}</thead><tbody>${r.map(([k, ...x]) => `<tr><td class="esq">${nomePer(k, est.freq)}</td>${x.map((y) => `<td>${y === null ? "" : fmt(y, Math.min(2, casas(Math.abs(y))))}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  $("tabela-dados").innerHTML = `<table><thead>${cab}</thead><tbody>${r.map(([k, ...x]) => `<tr><td class="esq">${nomePer(k, freq)}</td>${x.map((y) => `<td>${y === null ? "" : fmt(y, Math.min(2, casas(Math.abs(y))))}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 }
 function pintaControles() {
   document.querySelectorAll("#periodos button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.p === est.periodo ? "true" : "false"));
-  const n = 12 / est.freq;
+  const n = 12 / freq;
+  $("freq").options[0].disabled = est.linhas.some((l) => pLinha(l) < 12);
   if (document.activeElement !== $("de")) $("de").value = est.linhas.length ? Calc.mes(janela[0] * n) : "";
   if (document.activeElement !== $("ate")) $("ate").value = est.linhas.length ? Calc.mes(janela[1] * n + n - 1) : "";
-  $("freq").value = est.freq; $("agrega").value = est.agrega; $("l-agrega").hidden = est.freq === 12;
+  $("freq").value = freq; $("agrega").value = est.agrega; $("l-agrega").hidden = !est.linhas.some((l) => pLinha(l) > freq);
   $("l-base").hidden = !calc.some((c) => c.t === "idx");
-  if (document.activeElement !== $("base")) $("base").value = est.base || (calc.length ? Calc.mes(fimMes(baseIdx, est.freq)) : "");
+  if (document.activeElement !== $("base")) $("base").value = est.base || (calc.length ? Calc.mes(fimMes(baseIdx, freq)) : "");
   $("real").checked = est.real; $("empilha").checked = est.empilha; $("log").checked = est.log;
   $("empilha").disabled = calc.filter((c) => c.l.marca !== "linha").length < 2;
   $("n-series").textContent = est.linhas.length ? `(${est.linhas.length})` : "";
   const td = $("todas"), tipos = [...new Set(calc.filter((c) => c.a).map((c) => c.a.tipo))];
   const base = tipos.includes("estoque") || tipos.includes("num") ? "estoque" : tipos[0] || "estoque";
-  const ops = Calc.lista(base, est.freq, base === "taxa" ? "%" : "R$");
-  td.replaceChildren(el("option", { value: "" }, "..."), ...ops.map((t) => el("option", { value: t }, rotulo(t, base, est.freq))));
+  const ops = Calc.lista(base, freq, base === "taxa" ? "%" : "R$");
+  td.replaceChildren(el("option", { value: "" }, "..."), ...ops.map((t) => el("option", { value: t }, rotulo(t, base, freq))));
   const ts = new Set(calc.map((c) => c.t));
   td.value = ts.size === 1 && ops.includes([...ts][0]) ? [...ts][0] : "";
 }
 function pintaTabela() {
   const t = cat.tabelas.find((x) => x.n === tab.n);
-  $("lista-tabelas").replaceChildren(...cat.tabelas.map((x) => el("li", {}, el("button", { type: "button", "aria-current": x.n === tab.n ? "true" : "false", onclick: () => { tab.n = x.n; atualiza(); } }, `${x.n}. ${x.titulo.replace(/^Crédito do sistema financeiro - /, "")}`))));
+  $("lista-tabelas").replaceChildren(...grupos().flatMap(([g, ts]) => [el("li", { class: "grupo" }, g), ...ts.map((x) => el("li", {}, el("button", { type: "button", "aria-current": x.n === tab.n ? "true" : "false", onclick: () => { tab.n = x.n; atualiza(); } }, rotTabela(x))))]));
+  const ls = $("lista-tabelas"), at = ls.querySelector('[aria-current="true"]'), rl = ls.getBoundingClientRect(), ra = at.getBoundingClientRect();
+  if (ra.top < rl.top || ra.bottom > rl.bottom) ls.scrollTop += ra.top - rl.top - rl.height / 3;
   $("t-titulo").textContent = `Tabela ${t.n} - ${t.titulo}`;
-  const fim = Math.max(...t.colunas.map((c) => Calc.idx(cat.contas[c.c].fim)));
-  const k = tab.mes ? Math.min(fim, lerMes(tab.mes)) : fim;
-  if (document.activeElement !== $("t-mes")) $("t-mes").value = Calc.mes(k);
+  const p = pDe(t.colunas[0].c), fim = Math.max(...t.colunas.map((c) => Calc.fimDe(serieDe(c.c))));
+  const k = tab.mes ? Math.min(fim, Math.floor(lerMes(tab.mes) / (12 / p))) : fim;
+  if (document.activeElement !== $("t-mes")) $("t-mes").value = Calc.mes(fimMes(k, p));
   const tipos = new Set(t.colunas.map((c) => contaDe(c.c).tipo)), liq = tipos.has("liquido");
-  const cols = liq ? ["s3", "sano", "s12"] : ["v1", "v3", "vano", "v12"];
-  const cab = liq ? ["3 meses", "No ano", "12 meses"] : ["No mês", "No trimestre", "No ano", "Em 12 meses"];
+  const cols = liq ? ["s3", "sano", "s12"] : p === 4 ? ["v1", "a12", "vano", "v12"] : ["v1", "v3", "vano", "v12"];
+  const cab = liq ? ["3 meses", "No ano", "12 meses"] : p === 4 ? ["No trimestre", "Ante 1 ano", "No ano", "Em 12 meses"] : ["No mês", "No trimestre", "No ano", "Em 12 meses"];
   const no = new Set(est.linhas.map((l) => l.cod));
   const corpo = t.colunas.map((c) => {
     const s = serieDe(c.c), i = contaDe(c.c), pct = s.unid !== "R$", x = Calc.em(s, k);
-    const v = cols.map((q) => { const a = Calc.ajusta(q, s.tipo, 12, s.unid), y = Calc.em(Calc.transforma(s, a), k); return `<td>${y === null ? "" : fmt(liq ? y / 1000 : y, 1)}</td>`; }).join("");
-    return `<tr class="${/(^|- )Total$/.test(c.r) ? "total" : ""}"><td><input type="checkbox" data-c="${c.c}" aria-label="${esc(i.nome)} no gráfico" ${no.has(c.c) ? "checked" : ""}></td><td class="esq cod">${c.c}</td><td class="esq"><button type="button" class="abre" data-abre="${c.c}">${esc(c.r)}</button></td><td>${x === null ? "" : fmt(pct ? x : x / 1000, 1)}</td><td class="esq">${pct ? s.unid : "R$ bi"}</td>${v}<td>${nomePer(Calc.idx(i.ini), 12)}</td></tr>`;
+    const v = cols.map((q) => { const a = Calc.ajusta(q, s.tipo, p, s.unid), y = Calc.em(Calc.transforma(s, a), k); return `<td>${y === null ? "" : fmt(liq ? y / 1000 : y, 1)}</td>`; }).join("");
+    return `<tr class="${/(^|- )Total$|^Total,/.test(c.r) ? "total" : ""}"><td><input type="checkbox" data-c="${c.c}" aria-label="${esc(i.nome)} no gráfico" ${no.has(c.c) ? "checked" : ""}></td><td class="esq cod">${c.c}</td><td class="esq"><button type="button" class="abre" data-abre="${c.c}">${esc(c.r)}</button></td><td>${x === null ? "" : fmt(pct ? x : x / 1000, t.grupo && !pct && Math.abs(x) < 1000 ? 3 : 1)}</td><td class="esq">${pct ? s.unid : "R$ bi"}</td>${v}<td>${vaiDe(i, "ini")}</td></tr>`;
   }).join("");
-  $("t-corpo").innerHTML = `<table><thead><tr><th></th><th class="esq">Código</th><th class="esq">Conta</th><th>${nomePer(k, 12)}</th><th class="esq">Unidade</th>${cab.map((c) => `<th>${c}</th>`).join("")}<th>Desde</th></tr></thead><tbody>${corpo}</tbody></table>`;
-  $("t-fonte").textContent = `Fonte: BCB (Estatísticas Monetárias e de Crédito) e FtM. ${liq ? "Soma em R$ bilhões." : tipos.has("taxa") && tipos.size > 1 ? "Variação em % para valores em reais e em p.p. para taxas." : tipos.has("taxa") ? "Variação em p.p." : "Variação em %."}`;
+  $("t-corpo").innerHTML = `<table><thead><tr><th></th><th class="esq">Código</th><th class="esq">Conta</th><th>${nomePer(k, p)}</th><th class="esq">Unidade</th>${cab.map((c) => `<th>${c}</th>`).join("")}<th>Desde</th></tr></thead><tbody>${corpo}</tbody></table>`;
+  $("t-fonte").textContent = `Fonte: BCB (${[...new Set(t.colunas.map((c) => contaDe(c.c).pesq || EMC))].join(", ")}) e FtM. ${liq ? "Soma em R$ bilhões." : tipos.has("taxa") && tipos.size > 1 ? "Variação em % para valores em reais e em p.p. para taxas." : tipos.has("taxa") ? "Variação em p.p." : "Variação em %."}`;
   $("t-notas").replaceChildren(...t.notas.map((n) => el("li", {}, n)));
 }
 function csvTabela() {
   const t = cat.tabelas.find((x) => x.n === tab.n), ss = t.colunas.map((c) => serieDe(c.c));
   const a = Math.min(...ss.map((s) => s.i)), b = Math.max(...ss.map(Calc.fimDe)), l = [["Conta", ...t.colunas.map((c) => c.r)], ["Código", ...t.colunas.map((c) => c.c)], ["Unidade", ...ss.map((s) => (s.unid === "R$" ? "R$ milhões" : s.unid))]];
-  for (let k = a; k <= b; k++) l.push([Calc.mes(k), ...ss.map((s) => dec(Calc.em(s, k)))]);
+  for (let k = a; k <= b; k++) l.push([dataCsv(k, ss[0].p), ...ss.map((s) => dec(Calc.em(s, k)))]);
   baixa(csv(l), `tabela-${t.n}.csv`);
 }
 
@@ -627,7 +652,7 @@ function eventos() {
   $("b-png").onclick = async () => geo && baixa(await png(), arquivo() + ".png");
   $("b-csv").onclick = () => {
     const { v, r } = linhasDados(), T = textos();
-    if (v.length) baixa(csv([["Período", ...v.map((c) => `${nomeLongo(c.l)} | ${c.l.cod || c.l.f} | ${rotulo(c.t, c.a.tipo, c.a.p)} | ${unidade(c)}`)], ...r.reverse().map(([k, ...x]) => [dataCsv(k, est.freq), ...x.map(dec)])]), arquivo() + ".csv");
+    if (v.length) baixa(csv([["Período", ...v.map((c) => `${nomeLongo(c.l)} | ${c.l.cod || c.l.f} | ${rotulo(c.t, c.a.tipo, c.a.p)} | ${unidade(c)}`)], ...r.reverse().map(([k, ...x]) => [dataCsv(k, freq), ...x.map(dec)])]), arquivo() + ".csv");
   };
   $("t-mes").onchange = (e) => { tab.mes = lerMes(e.target.value) !== null && e.target.value > "1940" ? e.target.value : ""; atualiza(); };
   $("t-csv").onclick = csvTabela;
@@ -639,7 +664,7 @@ function eventos() {
   addEventListener("hashchange", () => { doLink(); atualiza(); });
   let rz;
   new ResizeObserver(() => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { if (aba === "grafico") pinta(); }); }).observe($("tela"));
-  const F = { var1: "Var. % no mês", var3: "Var. % no trimestre", varano: "Var. % no ano", var12: "Var. % em 12 meses", varMesmoMes: "Var. % ante o mesmo mês do ano anterior (concessões)", soma3: "Soma em 3 meses", somaAno: "Soma no ano", soma12: "Soma em 12 meses", media3: "Média móvel de 3 meses", media12: "Média móvel de 12 meses", dif1: "Diferença no mês", dif3: "Diferença no trimestre", dif12: "Diferença em 12 meses", pib: "% do PIB", acum12: "Acumulado em 12 meses (IPCA)", acumAno: "Acumulado no ano (IPCA)", lag12: "Valor de 12 meses antes (lag1 a lag99)", abs: "Valor absoluto" };
+  const F = { var1: "Var. % no mês", var3: "Var. % no trimestre", varano: "Var. % no ano", var12: "Var. % em 12 meses", varMesmoMes: "Var. % ante o mesmo mês do ano anterior (concessões)", soma3: "Soma em 3 meses", somaAno: "Soma no ano", soma12: "Soma em 12 meses", media3: "Média móvel de 3 meses", media12: "Média móvel de 12 meses", dif1: "Diferença no mês", dif3: "Diferença no trimestre", dif12: "Diferença em 12 meses", pib: "% do PIB", acum12: "Acumulado em 12 meses (IPCA)", acumAno: "Acumulado no ano (IPCA)", lag12: "Valor de 12 períodos antes (lag1 a lag99)", abs: "Valor absoluto" };
   $("lista-funcoes").append(el("dl", {}, el("dt", {}, "A, B, C"), el("dd", {}, "Séries do gráfico, em nível"), el("dt", {}, "S20539, T29G"), el("dd", {}, "Conta pelo código"), el("dt", {}, "+ - * / ^ ( )"), el("dd", {}, "Operações"),
     ...Object.entries(F).flatMap(([f, r]) => [el("dt", {}, `${f}(A)`), el("dd", {}, r)])));
 }

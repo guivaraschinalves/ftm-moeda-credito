@@ -94,7 +94,7 @@ const Calc = (() => {
     return mapa(s, T.f(s, ctx), { unid: un });
   }
 
-  /* mensal -> trimestral ou anual. Só entra período com o que a conta exige. */
+  /* para frequência menor: trimestral ou anual. Só entra período com o que a conta exige. */
   function agrega(s, p, modo = "auto") {
     if (p === s.p) return s;
     const n = s.p / p, i = Math.floor(s.i / n), f = Math.floor(fimDe(s) / n), v = [];
@@ -116,6 +116,7 @@ const Calc = (() => {
   function real(s, ind) {
     if (s.unid !== "R$") return s;
     const u = ind.v[ind.v.length - 1];
+    if (s.p !== ind.p) ind = agrega(ind, s.p, FLUXO(s.tipo) ? "media" : "fim");
     return mapa(s, (x, k) => { const d = em(ind, k); return x === null || d === null ? null : (x * u) / d; });
   }
 

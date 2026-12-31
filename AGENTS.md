@@ -2,7 +2,7 @@
 
 - Site estático, sem build e sem biblioteca. Contas em `calc.js`, tela em `app.js`.
 - Nunca editar `dados/*.json` à mão: rodar `scripts/atualizar.py`.
-- Código de conta não muda. Conta nova sem código no SGS recebe `T{tabela}{coluna}` e fica congelada em `dados/codigos-proprios.json`.
+- Código de conta não muda. Conta nova sem código no SGS recebe `T{tabela}{coluna}` e fica congelada em `dados/codigos-proprios.json`. Dinheiro em espécie: códigos `CED`, `MOE` e `SAQ`, fixos em `scripts/especie.py`; `Q` no fim é quantidade.
 - Mudou `calc.js`: rodar `node testes/testa.js`. Mudou js ou css: subir o `?v=` no `index.html`.
 - Títulos descritivos, nunca interpretativos. Subtítulos concisos. Sem texto didático nem instrução de botão.
 - Sem travessão em texto visível.

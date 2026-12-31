@@ -52,6 +52,8 @@ h2 { font-size: 18px; margin: 0; }
 .lista button { width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 8px; padding: 7px 8px; display: block; line-height: 1.25; }
 .lista button:hover { background: var(--surface-2); }
 .lista button[aria-pressed="true"], .lista button[aria-current="true"] { background: var(--accent-wash); border-color: var(--accent); }
+.lista .grupo { padding: 12px 8px 4px; color: var(--ink-2); font-size: 13px; font-weight: 700; }
+.lista .grupo:first-child { padding-top: 0; }
 .lista small { display: block; color: var(--ink-2); font-size: 13px; margin-top: 2px; }
 
 .barra { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 10px; }

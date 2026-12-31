@@ -2,7 +2,7 @@
 const C = require("../calc.js"), fs = require("fs"), path = require("path");
 const le = (a) => JSON.parse(fs.readFileSync(path.join(__dirname, "..", a), "utf8"));
 const cat = le("dados/catalogo.json"), dados = le("dados/series.json").series, plan = le("testes/planilha.json");
-const serie = (c) => ({ i: C.idx(dados[c].i), p: 12, v: dados[c].v, tipo: cat.contas[c].tipo, unid: cat.contas[c].unid });
+const serie = (c) => { const p = cat.contas[c].p || 12; return { i: Math.floor(C.idx(dados[c].i) / (12 / p)), p, v: dados[c].v, tipo: cat.contas[c].tipo, unid: cat.contas[c].unid }; };
 let n = 0, artefatos = 0; const erros = [];
 const confere = (nome, a, b, tol) => {
   n++;
@@ -31,7 +31,7 @@ for (const [a, b] of [["20539", "20622"], ["20542", "20625"], ["20593", "20628"]
   for (let k = C.idx("2011-03"); k <= C.fimDe(o); k++) confere(`% do PIB ${a} ${C.mes(k)}`, C.em(r, k), C.em(o, k), 0.35);
 }
 // 4. fórmulas, frequência e IPCA
-const busca = (x) => serie(x.replace(/^S/, ""));
+const busca = (x) => serie(x.replace(/^S(?=\d)/, ""));
 const f = C.formula("S20542+S20593-S20539", busca);
 f.v.forEach((x, j) => confere(`livre + direcionado - total ${C.mes(f.i + j)}`, x, 0, 2));
 const part = C.formula("S20542/S20539*100", busca);
@@ -48,5 +48,15 @@ for (const e of ["A/", "S99999", "var12(3)", "(S20542", "S20542+S20714"]) {
   try { C.formula(e, (x) => (dados[x.slice(1)] ? busca(x) : null)); } catch (x) { ok = x instanceof C.ErroFormula; }
   confere(`erro em ${e}`, ok ? 1 : 0, 1, 0);
 }
-console.log(`${n} conferências: ${n1} do bloco de variação, ${n2 - n1} da Tab 28, ${n - n2} de % do PIB, fórmulas e frequência; ${artefatos} divisões por zero da planilha puladas; ${erros.length} erros`);
+// 5. dinheiro em espécie: partes x total, trimestre e preços
+const tot = serie("1786"), pecas = C.formula("CED+MOE", busca);
+pecas.v.forEach((x, j) => { const m = C.mes(pecas.i + j); if (m !== "1995-05") confere(`cédulas + moedas ${m}`, x, C.em(tot, pecas.i + j), .001 * x); });
+const saq = serie("SAQ"), canais = C.formula("SAQATM+SAQAGE+SAQCOR+SAQCOOP", busca), us = C.fimDe(saq);
+confere("saques: trimestral", saq.p, 4, 0);
+confere("saques: soma dos canais", C.em(canais, us), C.em(saq, us), .001 * C.em(saq, us));
+confere("saques em 12 meses", C.em(C.transforma(saq, "s12"), us), [0, 1, 2, 3].reduce((t, j) => t + C.em(saq, us - j), 0), 1e-6);
+confere("saques: ano incompleto fica vazio", C.em(C.agrega(serie("SAQ"), 1), 2026), us % 4 === 3 || us >= 2027 * 4 ? NaN : null, 0);
+const rs = C.real(saq, ind), k0 = 2025 * 4, med = [0, 1, 2].reduce((t, j) => t + C.em(ind, k0 * 3 + j), 0) / 3;
+confere("saques a preços atuais", C.em(rs, k0), C.em(saq, k0) * ind.v[ind.v.length - 1] / med, 1e-6);
+console.log(`${n} conferências: ${n1} do bloco de variação, ${n2 - n1} da Tab 28, ${n - n2} de % do PIB, fórmulas, frequência e dinheiro em espécie; ${artefatos} divisões por zero da planilha puladas; ${erros.length} erros`);
 if (erros.length) { console.log(erros.slice(0, 40).join("\n")); process.exit(1); }

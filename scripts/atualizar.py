@@ -6,6 +6,8 @@ colunas sem código; o SGS dá as séries completas, que começam antes da plani
     python scripts/atualizar.py                    # baixa tudo
     python scripts/atualizar.py --cache PASTA      # usa PASTA/x.xlsx e PASTA/sgs/COD.json
 
+As contas de dinheiro em espécie vêm de especie.py.
+
 Para e não grava nada se a planilha mudar de formato ou se os números do SGS
 deixarem de bater com os dela.
 """
@@ -15,6 +17,8 @@ from pathlib import Path
 
 import openpyxl
 from openpyxl.utils import get_column_letter as letra
+
+import especie
 
 RAIZ = Path(__file__).resolve().parent.parent
 DADOS = RAIZ / "dados"
@@ -254,7 +258,8 @@ def para_reais(serie):
     return out
 
 
-def compacta(serie, casas=None):
+def compacta(serie, p=12):
+    """p: períodos por ano; o trimestre fica no último mês dele"""
     ks = sorted(serie)
     i0, i1 = idx(ks[0]), idx(ks[-1])
     def arred(v):
@@ -262,7 +267,7 @@ def compacta(serie, casas=None):
             return None
         v = round(v, 4) if abs(v) >= 1 or v == 0 else float(f"{v:.5g}")
         return int(v) if v == int(v) else v
-    return {"i": ks[0], "v": [arred(serie.get(per(i))) for i in range(i0, i1 + 1)]}
+    return {"i": ks[0], "v": [arred(serie.get(per(i))) for i in range(i0, i1 + 1, 12 // p)]}
 
 
 def main():
@@ -406,6 +411,21 @@ def main():
         series[str(cod)] = antes[str(cod)] if cod in falhas else bruto[cod]
         contas[str(cod)] = info | dict(fonte="SGS", tabs=[])
 
+    try:
+        c_esp, s_esp, t_esp, fora = especie.coleta(baixa, series["1786"])
+        print("cédulas e moedas x SGS 1786, meses que não batem:", fora)
+    except Exception as e:      # fica a última coleta boa, sem travar o resto
+        velho = json.loads((DADOS / "catalogo.json").read_text())
+        c_esp = {c: i for c, i in velho["contas"].items() if "pesq" in i}
+        s_esp = {c: antes[c] for c in c_esp}
+        t_esp = [t for t in velho["tabelas"] if t.get("grupo") == especie.GRUPO]
+        assert c_esp and t_esp, f"dinheiro em espécie falhou sem coleta anterior: {e!r}"
+        print(f"::warning::Dinheiro em espécie não atualizou: {e!r}")
+    assert not set(c_esp) & set(contas), "código repetido"
+    contas |= c_esp
+    series |= s_esp
+    contas["1786"]["tabs"].append("31")
+
     nomes = {}
     for c, i in contas.items():
         nomes.setdefault(i["nome"], []).append(c)
@@ -413,14 +433,14 @@ def main():
     for nome, cs in rep.items():
         print("nome repetido:", nome, cs)
 
-    final = {c: (s if set(s) == {"i", "v"} else compacta(s)) for c, s in series.items()}
+    final = {c: (s if set(s) == {"i", "v"} else compacta(s, contas[c].get("p", 12))) for c, s in series.items()}
     for c, s in final.items():
-        contas[c]["ini"], contas[c]["fim"] = s["i"], per(idx(s["i"]) + len(s["v"]) - 1)
+        contas[c]["ini"], contas[c]["fim"] = s["i"], per(idx(s["i"]) + (len(s["v"]) - 1) * (12 // contas[c].get("p", 12)))
     catalogo = dict(
-        edicao=edicao, ultimo=max(contas[c]["fim"] for c in contas if c not in (str(IPCA), str(PIB))),
+        edicao=edicao, ultimo=max(contas[c]["fim"] for c in contas if c not in (str(IPCA), str(PIB)) and "pesq" not in contas[c]),
         contas=contas, tabelas=[dict(n=t["n"], titulo=t["titulo"], notas=t["notas"],
                                      colunas=[dict(c=c["conta"], r=(c["grupo"].capitalize() + " - " if c["grupo"] else "") + c["rotulo"])
-                                              for c in t["colunas"] if c["conta"]]) for t in tabs],
+                                              for c in t["colunas"] if c["conta"]]) for t in tabs] + t_esp,
         divergencias=divergencias)
     grava = lambda arq, o, **k: arq.write_text(json.dumps(o, ensure_ascii=False, allow_nan=False, **k) + "\n")
     grava(DADOS / "catalogo.json", catalogo, separators=(",", ":"))
